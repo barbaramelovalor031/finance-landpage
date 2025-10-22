@@ -1,0 +1,83 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Users collection - users can only read/write their own profile
+    match /users/{userId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // Projects collection - organization-wide access for Valor team
+    match /projects/{projectId} {
+      // Allow read if user is from valorcapitalgroup.com domain
+      allow read: if request.auth != null 
+        && request.auth.token.email.matches('.*@valorcapitalgroup.com')
+        && resource.data.isActive == true;
+      
+      // Allow create if user is authenticated and setting themselves as owner
+      allow create: if request.auth != null 
+        && request.auth.token.email.matches('.*@valorcapitalgroup.com')
+        && request.auth.uid == request.resource.data.userId
+        && isValidProject(request.resource.data);
+      
+      // Allow update if user is authenticated and owns the project
+      allow update: if request.auth != null 
+        && request.auth.token.email.matches('.*@valorcapitalgroup.com')
+        && request.auth.uid == resource.data.userId
+        && isValidProjectUpdate(request.resource.data);
+      
+      // Allow delete (soft delete) if user is authenticated and owns the project
+      allow delete: if request.auth != null 
+        && request.auth.token.email.matches('.*@valorcapitalgroup.com')
+        && request.auth.uid == resource.data.userId;
+    }
+    
+    // Audit logs - only allow creation, not reading or modification
+    match /audit_logs/{logId} {
+      allow create: if request.auth != null;
+      allow read: if false; // Only admins should read audit logs (implement admin check if needed)
+      allow update, delete: if false; // Audit logs should be immutable
+    }
+    
+    // Backup collection - users can only access their own backups
+    match /backups/{backupId} {
+      allow read, write: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+    }
+    
+    // Helper functions for validation
+    function isValidProject(project) {
+      return project.keys().hasAll(['title', 'url', 'userId', 'createdAt', 'updatedAt', 'isActive'])
+        && project.title is string
+        && project.title.size() > 0
+        && project.title.size() <= 255
+        && project.url is string
+        && project.url.size() > 0
+        && project.url.size() <= 500
+        && project.userId is string
+        && project.createdAt is timestamp
+        && project.updatedAt is timestamp
+        && project.isActive is bool
+        && (project.description == null || (project.description is string && project.description.size() <= 1000))
+        && (project.category == null || (project.category is string && project.category.size() <= 100))
+        && (project.securityLevel == null || project.securityLevel in ['public', 'internal', 'confidential', 'restricted'])
+        && (project.tags == null || (project.tags is list && project.tags.size() <= 10));
+    }
+    
+    function isValidProjectUpdate(project) {
+      return project.keys().hasAll(['title', 'url', 'userId', 'updatedAt'])
+        && project.title is string
+        && project.title.size() > 0
+        && project.title.size() <= 255
+        && project.url is string
+        && project.url.size() > 0
+        && project.url.size() <= 500
+        && project.userId is string
+        && project.updatedAt is timestamp
+        && (project.description == null || (project.description is string && project.description.size() <= 1000))
+        && (project.category == null || (project.category is string && project.category.size() <= 100))
+        && (project.securityLevel == null || project.securityLevel in ['public', 'internal', 'confidential', 'restricted'])
+        && (project.tags == null || (project.tags is list && project.tags.size() <= 10));
+    }
+  }
+}
